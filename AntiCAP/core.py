@@ -2,7 +2,7 @@
 
 import logging
 from .utils.manager import ModelManager
-from .modules import ocr, math_solver, detection, click, slider, similarity, rotation, grid_select
+from .modules import ocr, math_solver, detection, click, slider, similarity, rotation, grid_select, grid_question_ocr
 
 class Handler(object):
     logging.getLogger('ultralytics').setLevel(logging.WARNING)
@@ -67,6 +67,23 @@ class Handler(object):
     # 双图旋转
     def Double_Rotate(self, inside_base64: str, outside_base64: str, check_pixel: int = 10, speed_ratio: float = 1, grayscale: bool = False, anticlockwise: bool = False, cut_pixel_value: int = 0):
         return rotation.solve_double_rotate(self.manager, inside_base64, outside_base64, check_pixel, speed_ratio, grayscale, anticlockwise, cut_pixel_value)
+
+    # 通用九宫格题目图 OCR（question_base64 通常为 question_raw.png）
+    def Grid_Question_OCR(self, question_base64: str, question_ocr_model_path=None, charset_path=None, return_detail: bool = False, use_gpu: bool = False):
+        # 兼容旧位置参数：Grid_Question_OCR(question_base64, model_path, use_gpu, return_detail)
+        if isinstance(charset_path, bool):
+            use_gpu = charset_path
+            charset_path = None
+
+        return grid_question_ocr.solve_grid_question_ocr(
+            self.manager,
+            question_base64,
+            question_ocr_model_path=question_ocr_model_path,
+            charset_path=charset_path,
+            return_detail=return_detail,
+            use_gpu=use_gpu,
+        )
+
     # 通用九宫格选择验证码（question_base64 为清晰题目图，grid_base64 可为 assembled 图或纯九宫格图）
     def Grid_Select(self, question_base64: str, grid_base64: str, target=None, yolo_model_path: str = '', use_gpu: bool = False, return_detail: bool = False, **kwargs):
         return grid_select.solve_grid_select(

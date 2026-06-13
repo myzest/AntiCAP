@@ -30,3 +30,6 @@ runs/
 .DS_Store
 .idea/
 .vscode/
+
+# Grid CAPTCHA collected sample batches
+collectors/grid-captcha/output_*/

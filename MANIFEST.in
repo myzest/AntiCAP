@@ -1,0 +1,2 @@
+include AntiCAP/AntiCAP-Models/*GridQuestion-OCR.onnx
+include AntiCAP/AntiCAP-Models/*GridQuestion-CharSets.txt
