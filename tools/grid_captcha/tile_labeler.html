@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AntiCAP 九宫格 Tile 人工标注</title>
+  <style>
+    :root { color-scheme: light; --accent: #2563eb; --ok: #16a34a; --muted: #64748b; --bg: #f8fafc; --line: #dbe3ef; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: #0f172a; }
+    header { padding: 14px 18px; background: #0f172a; color: white; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    header h1 { font-size: 18px; margin: 0; }
+    header code { color: #bfdbfe; }
+    main { display: grid; grid-template-columns: 320px minmax(640px, 1fr); gap: 16px; padding: 16px; }
+    aside, section.panel { background: white; border: 1px solid var(--line); border-radius: 12px; padding: 14px; box-shadow: 0 1px 2px rgb(15 23 42 / 6%); }
+    .stats { font-size: 13px; line-height: 1.65; color: #334155; }
+    .sample-list { max-height: calc(100vh - 240px); overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+    .sample-row { width: 100%; border: 0; border-bottom: 1px solid var(--line); background: white; padding: 9px 10px; text-align: left; cursor: pointer; display: block; }
+    .sample-row:hover { background: #eff6ff; }
+    .sample-row.active { background: #dbeafe; }
+    .sample-row.saved .sid::after { content: " 已保存"; color: var(--ok); font-weight: 600; }
+    .sid { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #334155; }
+    .q { margin-top: 4px; font-size: 13px; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .toolbar button, .savebar button { border: 1px solid var(--line); background: white; border-radius: 8px; padding: 8px 10px; cursor: pointer; }
+    .toolbar button.primary, .savebar button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+    .toolbar button:disabled, .savebar button:disabled { opacity: .5; cursor: not-allowed; }
+    .question { display: grid; grid-template-columns: 1fr 260px; gap: 16px; align-items: start; margin-bottom: 16px; }
+    .question h2 { margin: 0 0 8px; font-size: 24px; }
+    .meta { color: #334155; font-size: 14px; line-height: 1.7; }
+    .pill { display: inline-flex; align-items: center; gap: 4px; background: #eef2ff; color: #3730a3; padding: 3px 8px; border-radius: 999px; font-size: 13px; margin-right: 4px; }
+    .question-img { border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: #f8fafc; text-align: center; }
+    .question-img img { max-width: 100%; max-height: 92px; object-fit: contain; image-rendering: auto; }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(130px, 1fr)); gap: 12px; max-width: 720px; }
+    .tile { position: relative; border: 3px solid var(--line); border-radius: 14px; background: #fff; padding: 8px; cursor: pointer; min-height: 150px; display: flex; align-items: center; justify-content: center; }
+    .tile:hover { border-color: #93c5fd; }
+    .tile.selected { border-color: var(--ok); background: #ecfdf5; }
+    .tile.propagated { box-shadow: inset 0 0 0 2px #f59e0b; }
+    .tile img { max-width: 100%; max-height: 128px; display: block; }
+    .badge { position: absolute; top: 7px; left: 7px; width: 26px; height: 26px; border-radius: 50%; background: #0f172a; color: white; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+    .prop { position: absolute; right: 7px; top: 7px; background: #fef3c7; color: #92400e; border-radius: 999px; padding: 3px 7px; font-size: 12px; }
+    .image-id { position: absolute; left: 8px; right: 8px; bottom: 6px; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+    .savebar { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+    input[type="text"] { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 180px; font-size: 14px; }
+    #status { color: #334155; font-size: 14px; }
+    .hint { color: var(--muted); font-size: 13px; }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } .question { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AntiCAP 九宫格 Tile 人工标注</h1>
+    <div>只保存人工点击；仅按相同 <code>imageId</code> 传播</div>
+  </header>
+  <main>
+    <aside>
+      <div class="toolbar">
+        <button id="prevBtn">上一份</button>
+        <button id="nextBtn" class="primary">下一份</button>
+      </div>
+      <div id="stats" class="stats">加载中...</div>
+      <p class="hint">点击右侧满足完整题目规则的 tile（包含 target、数量 operator/count、颜色约束），再保存。未点击的 tile 会作为该样本的 negativeTiles 记录；不会产生 bbox 或伪标签。</p>
+      <div id="sampleList" class="sample-list"></div>
+    </aside>
+
+    <section class="panel">
+      <div class="toolbar">
+        <button id="clearBtn">清空当前选择</button>
+        <button id="selectPropBtn">选中已传播同类</button>
+        <span id="status"></span>
+      </div>
+
+      <div id="empty" class="hint">请选择一个样本。</div>
+      <div id="workspace" style="display:none">
+        <div class="question">
+          <div>
+            <h2 id="questionText"></h2>
+            <div id="meta" class="meta"></div>
+          </div>
+          <div class="question-img">
+            <div class="hint">question_raw.png</div>
+            <img id="questionImg" alt="question raw" />
+          </div>
+        </div>
+        <div id="grid" class="grid"></div>
+        <div class="savebar">
+          <label>传播 className / target：<input id="targetInput" type="text" /></label>
+          <button id="saveBtn" class="primary">保存人工确认</button>
+          <button id="reloadBtn">重新加载</button>
+          <span class="hint" id="selectedHint"></span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+<script>
+const api = {
+  state: () => fetch('/api/state').then(r => r.json()),
+  sample: id => fetch('/api/sample?sampleId=' + encodeURIComponent(id)).then(r => r.json()),
+  save: payload => fetch('/api/save-sample', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)}).then(r => r.json()),
+  img: path => '/api/image?path=' + encodeURIComponent(path || '')
+};
+
+let state = null;
+let current = null;
+let currentIndex = -1;
+let selected = new Set();
+
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function setStatus(text, isError=false) { $('status').textContent = text || ''; $('status').style.color = isError ? '#dc2626' : '#334155'; }
+
+function renderStats() {
+  const s = state.indexStats || {};
+  const ls = state.labelStats || {};
+  $('stats').innerHTML = `
+    <b>索引统计</b><br>
+    samples: ${s.totalSamples ?? 0}<br>
+    tiles: ${s.totalTiles ?? 0}<br>
+    unique imageId: ${s.uniqueImageIds ?? 0}<br>
+    未解析题目: ${s.samplesWithUnparsedQuestion ?? 0}<br>
+    imageId 单次/多次: ${s.imageIdsAppearingOnce ?? 0} / ${s.imageIdsAppearingMultipleTimes ?? 0}<br>
+    <b>标注进度</b><br>
+    已保存样本: ${ls.labeledSamples ?? 0}<br>
+    已确认 imageId: ${ls.confirmedImageIds ?? 0}<br>
+    labels: <code>${esc(ls.labelsPath || '')}</code>
+  `;
+}
+
+function renderSampleList() {
+  const list = $('sampleList');
+  list.innerHTML = '';
+  (state.samples || []).forEach((row, idx) => {
+    const btn = document.createElement('button');
+    btn.className = 'sample-row' + (row.saved ? ' saved' : '') + (idx === currentIndex ? ' active' : '');
+    btn.innerHTML = `<div class="sid">${esc(row.sampleId)}</div><div class="q">${esc(row.questionDescription)} · target=${esc(row.target)} · +${row.positiveCount || 0}</div>`;
+    btn.onclick = () => loadSampleByIndex(idx);
+    list.appendChild(btn);
+  });
+}
+
+function parsedMeta(parsed) {
+  return `
+    <span class="pill">target: ${esc(parsed.targetNormalized || parsed.target || '')}</span>
+    <span class="pill">operator: ${esc(parsed.operator || '')}</span>
+    <span class="pill">count: ${esc(parsed.count ?? '')}</span>
+    <span class="pill">object: ${esc(parsed.object || '')}</span>
+    <span class="pill">color: ${esc(parsed.color || '无')}</span>
+  `;
+}
+
+async function loadState(keepCurrent=false) {
+  state = await api.state();
+  if (!state.ok) throw new Error(state.error || 'load state failed');
+  renderStats();
+  if (!keepCurrent && state.samples && state.samples.length) currentIndex = Math.max(0, currentIndex);
+  renderSampleList();
+}
+
+async function loadSampleByIndex(idx) {
+  if (!state || !state.samples || idx < 0 || idx >= state.samples.length) return;
+  currentIndex = idx;
+  const row = state.samples[idx];
+  const data = await api.sample(row.sampleId);
+  if (!data.ok) { setStatus(data.error || '加载失败', true); return; }
+  current = data;
+  selected = new Set((data.sampleLabel && data.sampleLabel.positiveTiles) || []);
+  renderSampleList();
+  renderWorkspace();
+}
+
+function renderWorkspace() {
+  const sample = current.sample;
+  const parsed = sample.parsedQuestion || {};
+  $('empty').style.display = 'none';
+  $('workspace').style.display = '';
+  $('questionText').textContent = sample.questionDescription || '';
+  $('meta').innerHTML = parsedMeta(parsed) + `<br><span class="hint">点击标准：tile 自身需满足 operator/count/color 对 target 的完整约束；imageIdLabels 只记录传播用 className。</span><br><span class="hint">sampleId: ${esc(sample.sampleId)}</span>`;
+  $('targetInput').value = parsed.targetNormalized || parsed.target || sample.questionDescription || '';
+  $('questionImg').src = api.img(sample.questionRawImage || sample.questionImage);
+
+  const grid = $('grid');
+  grid.innerHTML = '';
+  (sample.tiles || []).forEach(tile => {
+    const n = Number(tile.tileNumber);
+    const prop = current.propagatedTileLabels && current.propagatedTileLabels[String(n)];
+    const div = document.createElement('div');
+    div.className = 'tile' + (selected.has(n) ? ' selected' : '') + (prop ? ' propagated' : '');
+    div.innerHTML = `
+      <span class="badge">${n}</span>
+      ${prop ? `<span class="prop">已传播:${esc(prop.className || '')}</span>` : ''}
+      <img alt="tile ${n}" src="${api.img(tile.path)}">
+      <div class="image-id">${esc(tile.imageId)}</div>
+    `;
+    div.onclick = () => { selected.has(n) ? selected.delete(n) : selected.add(n); renderWorkspace(); };
+    grid.appendChild(div);
+  });
+  $('selectedHint').textContent = '当前选择: [' + [...selected].sort((a,b)=>a-b).join(', ') + ']';
+  setStatus('');
+}
+
+async function saveCurrent() {
+  if (!current) return;
+  const payload = {
+    sampleId: current.sample.sampleId,
+    target: $('targetInput').value.trim(),
+    positiveTiles: [...selected].sort((a,b)=>a-b)
+  };
+  const res = await api.save(payload);
+  if (!res.ok) { setStatus(res.error || '保存失败', true); return; }
+  setStatus(`已保存：positive=${JSON.stringify(res.positiveTiles)}，negative=${JSON.stringify(res.negativeTiles)}`);
+  await loadState(true);
+  await loadSampleByIndex(currentIndex);
+}
+
+$('prevBtn').onclick = () => loadSampleByIndex(Math.max(0, currentIndex - 1));
+$('nextBtn').onclick = () => loadSampleByIndex(Math.min((state.samples || []).length - 1, currentIndex + 1));
+$('clearBtn').onclick = () => { selected.clear(); if (current) renderWorkspace(); };
+$('selectPropBtn').onclick = () => {
+  if (!current) return;
+  const target = $('targetInput').value.trim();
+  for (const [tileNumber, label] of Object.entries(current.propagatedTileLabels || {})) {
+    if (!target || label.className === target) selected.add(Number(tileNumber));
+  }
+  renderWorkspace();
+};
+$('saveBtn').onclick = saveCurrent;
+$('reloadBtn').onclick = async () => { await loadState(true); if (currentIndex >= 0) await loadSampleByIndex(currentIndex); };
+
+document.addEventListener('keydown', ev => {
+  if (!current) return;
+  if (/^[1-9]$/.test(ev.key)) {
+    const n = Number(ev.key);
+    selected.has(n) ? selected.delete(n) : selected.add(n);
+    renderWorkspace();
+  } else if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 's') {
+    ev.preventDefault(); saveCurrent();
+  } else if (ev.key === 'ArrowRight') {
+    loadSampleByIndex(Math.min((state.samples || []).length - 1, currentIndex + 1));
+  } else if (ev.key === 'ArrowLeft') {
+    loadSampleByIndex(Math.max(0, currentIndex - 1));
+  }
+});
+
+(async function init() {
+  try {
+    await loadState(false);
+    if (state.samples && state.samples.length) await loadSampleByIndex(0);
+  } catch (err) {
+    setStatus(err.message || String(err), true);
+  }
+})();
+</script>
+</body>
+</html>
