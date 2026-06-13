@@ -1,0 +1,32 @@
+# Python cache / build artifacts
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+build/
+dist/
+
+# Local virtual environments
+.venv/
+venv/
+env/
+
+# Node dependencies / Playwright local profile
+node_modules/
+collectors/grid-captcha/.pw-profile/
+
+# Grid CAPTCHA collected samples and generated datasets
+collectors/grid-captcha/output/
+work/
+
+# YOLO / training outputs
+runs/
+*.cache
+*.engine
+*.tflite
+*.torchscript
+
+# Local OS/editor files
+.DS_Store
+.idea/
+.vscode/
