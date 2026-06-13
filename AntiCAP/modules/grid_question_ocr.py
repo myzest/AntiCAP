@@ -11,11 +11,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from ..utils.common import decode_base64_to_image, get_model_path
-
-
-DEFAULT_ONNX_MODEL = "[AntiCAP]-GridQuestion-OCR.onnx"
-DEFAULT_CHARSET = "[AntiCAP]-GridQuestion-CharSets.txt"
+from ..utils.common import decode_base64_to_image
 
 
 class QuestionCRNN(torch.nn.Module):
@@ -71,6 +67,12 @@ def _decode_ctc_sequence(seq: List[int], charset: List[str], blank_id: int = 0) 
     return "".join(chars)
 
 
+def _clean_rapidocr_text(text: str) -> str:
+    """Keep the semantic content needed by current Chinese question images."""
+    text = str(text or "")
+    return "".join(ch for ch in text if "\u4e00" <= ch <= "\u9fff" or ch.isdigit())
+
+
 def _get_device(use_gpu: bool):
     if use_gpu and torch.cuda.is_available():
         return torch.device("cuda")
@@ -118,8 +120,11 @@ def _load_charset(manager, charset_path: str) -> List[str]:
 
 
 def _solve_with_onnx(manager, image: Image.Image, model_path: str, charset_path: str, use_gpu: bool, return_detail: bool):
-    model_path = model_path or get_model_path(DEFAULT_ONNX_MODEL)
-    charset_path = charset_path or get_model_path(DEFAULT_CHARSET)
+    if not model_path:
+        raise ValueError("question_ocr_model_path is required for ONNX backend")
+    if not charset_path:
+        raise ValueError("charset_path is required for ONNX backend")
+
     charset = _load_charset(manager, charset_path)
     session = manager.get_onnx_session(model_path, use_gpu)
     input_name = session.get_inputs()[0].name
@@ -135,6 +140,74 @@ def _solve_with_onnx(manager, image: Image.Image, model_path: str, charset_path:
             "imageSize": [image.width, image.height],
             "inputShape": list(tensor.shape),
             "charsetSize": len(charset),
+        }
+    return text
+
+
+def _extract_rapidocr_text(result):
+    txts = getattr(result, "txts", None)
+    scores = getattr(result, "scores", None)
+    if txts:
+        text = "".join(str(item) for item in txts)
+        score = float(scores[0]) if scores else None
+        return text, score, {"txts": list(txts), "scores": list(scores) if scores else None}
+
+    word_results = getattr(result, "word_results", None)
+    if word_results:
+        texts = []
+        scores_list = []
+        for item in word_results:
+            if not item:
+                continue
+            try:
+                text_item, score_item = item[0], item[1]
+            except Exception:
+                continue
+            if text_item:
+                texts.append(str(text_item))
+                if isinstance(score_item, (int, float)):
+                    scores_list.append(float(score_item))
+        if texts:
+            score = sum(scores_list) / len(scores_list) if scores_list else None
+            return "".join(texts), score, {"word_results": repr(word_results)}
+
+    return "", None, {"repr": repr(result)}
+
+
+def _get_rapidocr_engine(manager):
+    key = "grid_question_rapidocr"
+    if key in manager.models:
+        return manager.models[key]
+
+    try:
+        from rapidocr import RapidOCR
+    except ImportError as exc:
+        raise ImportError("Grid_Question_OCR 默认使用 RapidOCR，请先安装：pip install rapidocr") from exc
+
+    engine = RapidOCR()
+    manager.models[key] = engine
+    return engine
+
+
+def _solve_with_rapidocr(manager, image: Image.Image, return_detail: bool, use_gpu: bool = False):
+    engine = _get_rapidocr_engine(manager)
+    rgb = np.asarray(image.convert("RGB"))
+    result = engine(rgb, use_det=False, use_cls=False, use_rec=True)
+    raw_text, score, raw = _extract_rapidocr_text(result)
+    text = _clean_rapidocr_text(raw_text)
+    if return_detail:
+        return {
+            "text": text,
+            "rawText": raw_text,
+            "method": "rapidocr_rec",
+            "imageSize": [image.width, image.height],
+            "score": score,
+            "requestedUseGpu": bool(use_gpu),
+            "useGpu": False,
+            "useDet": False,
+            "useCls": False,
+            "cleanRule": "keep_chinese_and_digits",
+            "raw": raw,
         }
     return text
 
@@ -198,10 +271,15 @@ def solve_grid_question_ocr(
     image = decode_base64_to_image(question_base64)
     model_path = question_ocr_model_path or ""
 
-    if str(model_path).lower().endswith(".json"):
-        return _solve_with_similarity_index(manager, image, model_path, return_detail)
+    if not model_path:
+        return _solve_with_rapidocr(manager, image, return_detail, use_gpu)
 
-    if not model_path or str(model_path).lower().endswith(".onnx"):
+    lower_model_path = str(model_path).lower()
+    if lower_model_path == "rapidocr":
+        return _solve_with_rapidocr(manager, image, return_detail, use_gpu)
+    if lower_model_path.endswith(".json"):
+        return _solve_with_similarity_index(manager, image, model_path, return_detail)
+    if lower_model_path.endswith(".onnx"):
         return _solve_with_onnx(manager, image, model_path, charset_path or "", use_gpu, return_detail)
 
     model, meta, device = _load_question_model(manager, model_path, use_gpu)

@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AntiCAP 九宫格题目 OCR 测试</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --text: #172033;
+      --muted: #687083;
+      --primary: #2563eb;
+      --primary-dark: #1d4ed8;
+      --border: #dbe2ef;
+      --ok: #047857;
+      --err: #b91c1c;
+      --code: #101827;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top left, #e0ecff 0, transparent 34rem), var(--bg);
+      color: var(--text);
+    }
+    main { max-width: 1080px; margin: 0 auto; padding: 36px 20px 56px; }
+    h1 { margin: 0 0 8px; font-size: 30px; letter-spacing: -0.02em; }
+    .sub { margin: 0 0 24px; color: var(--muted); line-height: 1.7; }
+    .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); gap: 18px; align-items: start; }
+    .card {
+      background: rgba(255,255,255,0.92);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: 0 18px 55px rgba(17, 24, 39, 0.08);
+      padding: 20px;
+    }
+    .drop {
+      border: 2px dashed #9db8ef;
+      border-radius: 16px;
+      padding: 28px;
+      text-align: center;
+      background: #f8fbff;
+      transition: 0.15s ease;
+      cursor: pointer;
+    }
+    .drop.dragover { border-color: var(--primary); background: #eff6ff; transform: translateY(-1px); }
+    .drop strong { display: block; font-size: 18px; margin-bottom: 8px; }
+    .drop span { color: var(--muted); font-size: 14px; }
+    input[type="file"] { display: none; }
+    label, .label { display: block; font-weight: 650; margin: 16px 0 8px; }
+    .path-input, .checkbox-row {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 12px;
+      background: #fff;
+      font: inherit;
+    }
+    .checkbox-row { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+    .actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+    button {
+      border: 0;
+      border-radius: 12px;
+      padding: 11px 16px;
+      font-weight: 750;
+      cursor: pointer;
+      background: var(--primary);
+      color: #fff;
+    }
+    button:hover { background: var(--primary-dark); }
+    button.secondary { background: #e8eefc; color: #1e3a8a; }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .preview-wrap { margin-top: 18px; }
+    .preview {
+      max-width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: #fff;
+      image-rendering: auto;
+    }
+    .hint { color: var(--muted); font-size: 13px; line-height: 1.6; margin-top: 10px; }
+    .result-text {
+      min-height: 74px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 16px;
+      background: #ecfdf5;
+      color: var(--ok);
+      font-size: 28px;
+      font-weight: 850;
+      text-align: center;
+      padding: 16px;
+      word-break: break-all;
+    }
+    .status { margin-top: 12px; color: var(--muted); line-height: 1.6; }
+    .status.err { color: var(--err); }
+    pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 16px 0 0;
+      padding: 14px;
+      border-radius: 14px;
+      background: var(--code);
+      color: #e5e7eb;
+      max-height: 460px;
+      overflow: auto;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .small-title { margin: 0 0 12px; font-size: 18px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>AntiCAP 九宫格题目 OCR 测试</h1>
+    <p class="sub">上传本地 <code>question_raw.png</code> 或其他题目图片，页面会调用本地 <code>Handler.Grid_Question_OCR(...)</code>，默认使用 RapidOCR 官方中文 OCR 单行识别模式。</p>
+
+    <div class="grid">
+      <section class="card">
+        <div id="drop" class="drop" tabindex="0">
+          <strong>点击选择图片，或拖拽图片到这里</strong>
+          <span>建议上传已有中文样本里的 question_raw.png</span>
+          <input id="file" type="file" accept="image/*" />
+        </div>
+
+        <label for="modelPath">自定义模型路径（可选，默认 RapidOCR；也可填 .pt/.onnx/.json fallback）</label>
+        <input id="modelPath" class="path-input" placeholder="留空或填写 rapidocr 使用默认；ONNX fallback 需配 charset_path" />
+
+        <label for="charsetPath">自定义 charset 路径（可选，仅显式 ONNX fallback 需要）</label>
+        <input id="charsetPath" class="path-input" placeholder="/absolute/path/to/charset.txt" />
+
+        <label class="checkbox-row">
+          <input id="useGpu" type="checkbox" /> 使用 GPU（默认关闭）
+        </label>
+
+        <div class="actions">
+          <button id="run" disabled>开始识别</button>
+          <button id="clear" type="button" class="secondary">清空</button>
+        </div>
+
+        <div class="preview-wrap" id="previewWrap" hidden>
+          <div class="label">图片预览</div>
+          <img id="preview" class="preview" alt="题目图片预览" />
+          <div id="fileInfo" class="hint"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 class="small-title">识别结果</h2>
+        <div id="resultText" class="result-text">等待上传</div>
+        <div id="status" class="status">服务接口：<code>/api/grid-question-ocr</code></div>
+        <pre id="raw">{}</pre>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const drop = document.getElementById('drop');
+    const fileInput = document.getElementById('file');
+    const runBtn = document.getElementById('run');
+    const clearBtn = document.getElementById('clear');
+    const previewWrap = document.getElementById('previewWrap');
+    const preview = document.getElementById('preview');
+    const fileInfo = document.getElementById('fileInfo');
+    const resultText = document.getElementById('resultText');
+    const statusBox = document.getElementById('status');
+    const raw = document.getElementById('raw');
+    const modelPath = document.getElementById('modelPath');
+    const charsetPath = document.getElementById('charsetPath');
+    const useGpu = document.getElementById('useGpu');
+    let selectedFile = null;
+
+    function setStatus(message, isError = false) {
+      statusBox.textContent = message;
+      statusBox.classList.toggle('err', isError);
+    }
+
+    function setFile(file) {
+      if (!file) return;
+      selectedFile = file;
+      runBtn.disabled = false;
+      preview.src = URL.createObjectURL(file);
+      previewWrap.hidden = false;
+      fileInfo.textContent = `${file.name} · ${(file.size / 1024).toFixed(1)} KB · ${file.type || 'unknown type'}`;
+      resultText.textContent = '待识别';
+      raw.textContent = '{}';
+      setStatus('图片已选择，点击“开始识别”。');
+    }
+
+    drop.addEventListener('click', () => fileInput.click());
+    drop.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') fileInput.click();
+    });
+    fileInput.addEventListener('change', () => setFile(fileInput.files[0]));
+
+    ['dragenter', 'dragover'].forEach(name => drop.addEventListener(name, (event) => {
+      event.preventDefault();
+      drop.classList.add('dragover');
+    }));
+    ['dragleave', 'drop'].forEach(name => drop.addEventListener(name, (event) => {
+      event.preventDefault();
+      drop.classList.remove('dragover');
+    }));
+    drop.addEventListener('drop', (event) => setFile(event.dataTransfer.files[0]));
+
+    clearBtn.addEventListener('click', () => {
+      selectedFile = null;
+      fileInput.value = '';
+      preview.removeAttribute('src');
+      previewWrap.hidden = true;
+      runBtn.disabled = true;
+      resultText.textContent = '等待上传';
+      raw.textContent = '{}';
+      setStatus('已清空。');
+    });
+
+    runBtn.addEventListener('click', async () => {
+      if (!selectedFile) return;
+      runBtn.disabled = true;
+      resultText.textContent = '识别中...';
+      setStatus('正在上传并调用本地模型...');
+      raw.textContent = '{}';
+
+      const form = new FormData();
+      form.append('image', selectedFile, selectedFile.name);
+      if (modelPath.value.trim()) form.append('question_ocr_model_path', modelPath.value.trim());
+      if (charsetPath.value.trim()) form.append('charset_path', charsetPath.value.trim());
+      form.append('use_gpu', useGpu.checked ? 'true' : 'false');
+
+      try {
+        const response = await fetch('/api/grid-question-ocr', { method: 'POST', body: form });
+        const data = await response.json();
+        raw.textContent = JSON.stringify(data, null, 2);
+        if (!response.ok || !data.ok) {
+          resultText.textContent = '识别失败';
+          setStatus(data.error || `HTTP ${response.status}`, true);
+          return;
+        }
+        resultText.textContent = data.result && data.result.text ? data.result.text : '(空结果)';
+        setStatus(`完成：${data.filename}，${data.bytes} bytes`);
+      } catch (error) {
+        resultText.textContent = '识别失败';
+        raw.textContent = String(error && error.stack ? error.stack : error);
+        setStatus(String(error), true);
+      } finally {
+        runBtn.disabled = !selectedFile;
+      }
+    });
+  </script>
+</body>
+</html>

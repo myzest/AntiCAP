@@ -31,7 +31,8 @@ setup(
         'ultralytics',
         'requests',
         'tqdm',
-        'scipy'
+        'scipy',
+        'rapidocr'
     ],
     python_requires='<=3.13',
     include_package_data=True,

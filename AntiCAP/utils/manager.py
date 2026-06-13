@@ -39,8 +39,6 @@ class ModelManager:
             "[AntiCAP]-Rotation-RotNetR.onnx",
             "[Dddd]-OCR.onnx",
             "[Dddd]-CharSets.txt",
-            "[AntiCAP]-GridQuestion-OCR.onnx",
-            "[AntiCAP]-GridQuestion-CharSets.txt",
         ]
 
         os.makedirs(output_dir, exist_ok=True)

@@ -208,111 +208,11 @@ result = handler.Grid_Select(
 7 8 9
 ```
 
-## 9. 题目图 OCR 模型（question_raw.png → 文字）
+## 9. 题目图 OCR（question_raw.png → 文字）
 
-题目 OCR 只使用真实采集样本，不自动伪造标签、bbox 或题目文本。`question_raw.png` 文件名保持不变；在当前采集链路中，它实际是增强后的 question 图。
+题目 OCR 默认沿用 RapidOCR 官方中文 OCR 库，不再依赖项目自训练 GridQuestion ONNX。`question_raw.png` 文件名保持不变；在当前采集链路中，它实际是增强后的 question 图。
 
-当前主包默认模型为：
-
-```text
-/Users/zest/myworks/AntiCAP/AntiCAP/AntiCAP-Models/[AntiCAP]-GridQuestion-OCR.onnx
-/Users/zest/myworks/AntiCAP/AntiCAP/AntiCAP-Models/[AntiCAP]-GridQuestion-CharSets.txt
-```
-
-### 9.1 训练标签来源
-
-训练标签来自采集输出中的中文 `questionDescription` 字段：
-
-```text
-/Users/zest/myworks/AntiCAP/collectors/grid-captcha/output/labels/{sampleId}.json
-/Users/zest/myworks/AntiCAP/collectors/grid-captcha/output_70/labels/{sampleId}.json
-```
-
-字段示例：
-
-```json
-"questionDescription": "正好4个萝卜"
-```
-
-如需人工补标，可逐张打开 `question_raw.png` 并输入题目文字：
-
-```bash
-python /Users/zest/myworks/AntiCAP/tools/grid_captcha/label_question_text.py \
-  --collector-output /Users/zest/myworks/AntiCAP/collectors/grid-captcha/output \
-  --open-image
-```
-
-如需覆盖已有标注：
-
-```bash
-python /Users/zest/myworks/AntiCAP/tools/grid_captcha/label_question_text.py \
-  --collector-output /Users/zest/myworks/AntiCAP/collectors/grid-captcha/output \
-  --open-image \
-  --overwrite
-```
-
-### 9.2 导出 OCR 数据集
-
-当前 100 张中文样本导出命令：
-
-```bash
-python /Users/zest/myworks/AntiCAP/tools/grid_captcha/export_question_ocr_dataset.py \
-  --collector-output /Users/zest/myworks/AntiCAP/collectors/grid-captcha/output \
-  --collector-output /Users/zest/myworks/AntiCAP/collectors/grid-captcha/output_70 \
-  --out-dir /Users/zest/myworks/AntiCAP/work/grid_question_ocr/dataset_100 \
-  --val-ratio 0.2 \
-  --seed 2026
-```
-
-输出：
-
-```text
-/Users/zest/myworks/AntiCAP/work/grid_question_ocr/dataset_100/
-├── charset.json
-├── manifest.json
-├── train.jsonl
-├── val.jsonl
-└── images/
-```
-
-如果没有填写 `questionDescription`，导出器会跳过空标签并在汇总中报告。
-
-### 9.3 训练并导出 CRNN-CTC ONNX
-
-```bash
-python /Users/zest/myworks/AntiCAP/tools/grid_captcha/train_question_ocr.py \
-  /Users/zest/myworks/AntiCAP/work/grid_question_ocr/dataset_100 \
-  --out-dir /Users/zest/myworks/AntiCAP/work/grid_question_ocr/model_100_onnx \
-  --epochs 300 \
-  --batch-size 16 \
-  --lr 0.001 \
-  --device cpu \
-  --export-onnx
-```
-
-主要产物：
-
-```text
-/Users/zest/myworks/AntiCAP/work/grid_question_ocr/model_100_onnx/
-├── best.pt
-├── best.onnx
-├── classes.json
-└── [AntiCAP]-GridQuestion-CharSets.txt
-```
-
-第一版原型数据量为 100 张中文样本，当前验证集 exact 为 `16/20`。ONNXRuntime 评估与 PyTorch 输出一致：train `75/80`，val `16/20`，适合作为 ONNX 接入验证模型。
-
-### 9.4 本地预测题目文字
-
-PyTorch 权重预测：
-
-```bash
-python /Users/zest/myworks/AntiCAP/tools/grid_captcha/predict_question_ocr.py \
-  /Users/zest/myworks/AntiCAP/collectors/grid-captcha/output/images/{sampleId}/question_raw.png \
-  --model-path /Users/zest/myworks/AntiCAP/work/grid_question_ocr/model_100_onnx/best.pt
-```
-
-主包默认 ONNX 推理：
+默认调用方式：
 
 ```python
 from AntiCAP import Handler
@@ -321,51 +221,112 @@ handler = Handler()
 text = handler.Grid_Question_OCR(question_base64)
 ```
 
-默认预处理与训练保持一致：灰度、`image_height=48`、`max_width=384`、归一化 `(x - 0.5) / 0.5`；ONNX 输出按 `[T, B, C]` 使用 CTC greedy decode，`blank_id=0`。
-
-如需返回细节或指定自定义 ONNX/charset：
+内部使用 RapidOCR 的单行识别模式：
 
 ```python
-result = handler.Grid_Question_OCR(
-    question_base64,
-    question_ocr_model_path="/Users/zest/myworks/AntiCAP/AntiCAP/AntiCAP-Models/[AntiCAP]-GridQuestion-OCR.onnx",
-    charset_path="/Users/zest/myworks/AntiCAP/AntiCAP/AntiCAP-Models/[AntiCAP]-GridQuestion-CharSets.txt",
-    return_detail=True,
-)
+engine(image, use_det=False, use_cls=False, use_rec=True)
 ```
 
-后续自动链路可以是：
+说明：当前 question 图已经是裁剪后的单行题目图，默认文本检测 `use_det=True` 会在这些低高度图片上大量漏检，因此应关闭检测，直接走识别。
 
-```python
-question_text = handler.Grid_Question_OCR(question_base64)
-target = parse_question_text(question_text)  # 规则层：例如“正好4个萝卜” -> “萝卜”
-result = handler.Grid_Select(question_base64, grid_base64, target=target, yolo_model_path="/abs/yolo/best.pt")
+### 9.1 依赖
+
+```bash
+python -m pip install rapidocr
 ```
 
-### 9.5 兼容模式：.pt 与相似度索引
+项目依赖文件已加入 `rapidocr`。RapidOCR 会使用其官方模型完成中文 OCR。
 
-最终项目模型格式应使用 `.onnx` 模型 + charset 文件。为兼容前期实验，`Handler.Grid_Question_OCR()` 仍会根据后缀自动选择：
+### 9.2 100 条中文样本评估
+
+评估脚本：
+
+```bash
+python /Users/zest/myworks/AntiCAP/tools/grid_captcha/eval_rapidocr_question_ocr.py \
+  --collector-output /Users/zest/myworks/AntiCAP/collectors/grid-captcha/output \
+  --collector-output /Users/zest/myworks/AntiCAP/collectors/grid-captcha/output_70 \
+  --mode rec \
+  --out /Users/zest/myworks/AntiCAP/work/grid_question_ocr/rapidocr_eval_100_rec.json
+```
+
+结果：
+
+```text
+total: 100
+exact: 95 / 100
+exactRate: 95.00%
+charAccuracyAvg: 99.00%
+avg time: 28.6 ms / image
+```
+
+`Grid_Question_OCR` 默认会对 RapidOCR 原始输出做轻量清洗：仅保留中文和数字，去除 `#` 等噪声。按该清洗口径，当前 100 条样本为：
+
+```text
+clean exact: 99 / 100
+```
+
+唯一剩余错误是漏掉末尾字：
+
+```text
+target: 正好4个萝卜
+pred:   正好4个萝
+```
+
+### 9.3 AntiCAP 接口细节
+
+默认 RapidOCR：
 
 ```python
-# .pt -> PyTorch CRNN-CTC 权重，适合训练调试阶段
+text = handler.Grid_Question_OCR(question_base64)
+```
+
+返回细节：
+
+```python
+result = handler.Grid_Question_OCR(question_base64, return_detail=True)
+```
+
+典型返回：
+
+```json
+{
+  "text": "少于4个番茄",
+  "rawText": "少于4个番茄",
+  "method": "rapidocr_rec",
+  "score": 0.91,
+  "requestedUseGpu": false,
+  "useGpu": false,
+  "useDet": false,
+  "useCls": false,
+  "cleanRule": "keep_chinese_and_digits"
+}
+```
+
+### 9.4 兼容模式
+
+自训练 GridQuestion ONNX 已从项目默认模型中移除。为兼容历史实验，仍保留显式 fallback：
+
+```python
+# .pt -> 历史 PyTorch CRNN-CTC 权重，仅用于实验回放
 text = handler.Grid_Question_OCR(
     question_base64,
     question_ocr_model_path="/Users/zest/myworks/AntiCAP/work/grid_question_ocr/model_100_onnx/best.pt",
 )
 
-# .json -> 相似度索引 OCR，仅作为小样本/历史实验 fallback
+# .onnx -> 显式 ONNX fallback，必须传 charset_path
+text = handler.Grid_Question_OCR(
+    question_base64,
+    question_ocr_model_path="/absolute/path/to/custom.onnx",
+    charset_path="/absolute/path/to/charset.txt",
+)
+
+# .json -> 相似度索引 OCR，仅作为历史小样本 fallback
 text = handler.Grid_Question_OCR(
     question_base64,
     question_ocr_model_path="/Users/zest/myworks/AntiCAP/work/grid_question_ocr/question_index.json",
 )
 ```
 
-### 9.6 后续数据扩充重点
+### 9.5 后续重点
 
-建议滚动扩充到 `300~500+` 中文样本，重点补充易混淆类别：
-
-- 黄瓜 / 南瓜
-- 大蒜 / 生姜
-- 1 / 4
-- 紫色 / 绿色
-- 蘑菇 / 洋葱
+题目文字识别不再靠采样扩充解决。题材更新时，真正需要扩充的是九宫格图片目标检测/分类能力，而不是题目 OCR。
